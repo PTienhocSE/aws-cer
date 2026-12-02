@@ -23,10 +23,12 @@ import {
   CheckSquare,
   Download,
   Upload,
+  RefreshCw,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuthStore } from '@/store/authStore';
 import PracticeSyncModal from '@/components/PracticeSyncModal';
+import { clearOfflineAnswers } from '@/lib/practice-sync';
 
 async function fetchPracticeSessions(bankId?: string | null) {
   const url = bankId ? `/api/practice-sessions?questionBankId=${encodeURIComponent(bankId)}` : '/api/practice-sessions';
@@ -56,6 +58,34 @@ export default function PracticeSessionsListPage() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [syncDefaultTab, setSyncDefaultTab] = useState<'export' | 'import'>('export');
+  const [isSyncing, setIsSyncing] = useState(false);
+
+  const handleResync = async () => {
+    try {
+      setIsSyncing(true);
+      const res = await fetch('/api/progress/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ questionBankId: currentBankId || 'all' }),
+      });
+      const resData = await res.json();
+      if (!res.ok) throw new Error(resData.error || 'Đồng bộ lại thất bại');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['practiceSessionsList'] }),
+        queryClient.invalidateQueries({ queryKey: ['reviewPracticeSessions'] }),
+        queryClient.invalidateQueries({ queryKey: ['reviewQuestions'] }),
+        queryClient.invalidateQueries({ queryKey: ['questions'] }),
+        queryClient.invalidateQueries({ queryKey: ['progressOverview'] }),
+        queryClient.invalidateQueries({ queryKey: ['progressDomains'] }),
+      ]);
+      toast.success(resData.message || 'Đã đồng bộ lại dữ liệu học tập!');
+    } catch (err: any) {
+      toast.error(err.message || 'Lỗi khi đồng bộ lại');
+    } finally {
+      setIsSyncing(false);
+    }
+  };
 
   const { data: overview } = useQuery({
     queryKey: ['progressOverview', user?.activeQuestionBankId],
@@ -100,7 +130,11 @@ export default function PracticeSessionsListPage() {
 
   const handleDeleteSession = async (sessionId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!window.confirm('Bạn có chắc muốn xóa lịch sử phiên luyện tập này?')) {
+    if (
+      !window.confirm(
+        'Bạn có chắc muốn xóa phiên luyện tập này? Toàn bộ câu làm đúng/sai của phiên này cũng sẽ được xóa khỏi danh sách câu đã làm.'
+      )
+    ) {
       return;
     }
 
@@ -112,8 +146,18 @@ export default function PracticeSessionsListPage() {
         credentials: 'include',
       });
       if (res.ok) {
-        toast.success('Đã xóa phiên luyện tập.');
-        queryClient.invalidateQueries({ queryKey: ['practiceSessionsList'] });
+        clearOfflineAnswers(sessionId);
+        toast.success('Đã xóa phiên luyện tập và cập nhật lại danh sách câu đã làm.');
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['practiceSessionsList'] }),
+          queryClient.invalidateQueries({ queryKey: ['reviewPracticeSessions'] }),
+          queryClient.invalidateQueries({ queryKey: ['reviewQuestions'] }),
+          queryClient.invalidateQueries({ queryKey: ['questions'] }),
+          queryClient.invalidateQueries({ queryKey: ['questionDetail'] }),
+          queryClient.invalidateQueries({ queryKey: ['progressOverview'] }),
+          queryClient.invalidateQueries({ queryKey: ['progressDomains'] }),
+          queryClient.invalidateQueries({ queryKey: ['practiceQuestions', sessionId] }),
+        ]);
       } else {
         toast.error('Không thể xóa phiên luyện tập.');
       }
@@ -162,15 +206,25 @@ export default function PracticeSessionsListPage() {
 
         <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
           <button
+            onClick={handleResync}
+            disabled={isSyncing}
+            title="Đồng bộ lại câu đã làm theo các phiên luyện tập hiện có"
+            className="px-3.5 py-2.5 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 font-extrabold text-xs rounded-2xl transition flex items-center justify-center space-x-1.5 cursor-pointer shadow-2xs disabled:opacity-50"
+          >
+            <RefreshCw className={`w-4 h-4 text-indigo-600 ${isSyncing ? 'animate-spin' : ''}`} />
+            <span>{isSyncing ? 'Đang đồng bộ...' : 'Đồng bộ lại'}</span>
+          </button>
+
+          <button
             onClick={() => {
               setSyncDefaultTab('export');
               setSyncModalOpen(true);
             }}
-            title="Xuất metadata các câu đã làm khi làm ở máy công ty / trình duyệt không đăng nhập"
+            title="Xuất dữ liệu các câu đã làm trên trình duyệt hiện tại"
             className="flex-1 md:flex-none px-3.5 py-2.5 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 font-extrabold text-xs rounded-2xl transition flex items-center justify-center space-x-1.5 cursor-pointer shadow-2xs"
           >
             <Download className="w-4 h-4 text-amber-700" />
-            <span>Xuất Metadata Offline</span>
+            <span>Xuất Metadata</span>
           </button>
 
           <button
@@ -178,7 +232,7 @@ export default function PracticeSessionsListPage() {
               setSyncDefaultTab('import');
               setSyncModalOpen(true);
             }}
-            title="Nạp file metadata từ laptop công ty vào tài khoản cá nhân"
+            title="Nạp file dữ liệu tiến độ vào tài khoản cá nhân"
             className="flex-1 md:flex-none px-3.5 py-2.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-extrabold text-xs rounded-2xl transition flex items-center justify-center space-x-1.5 cursor-pointer shadow-2xs"
           >
             <Upload className="w-4 h-4 text-slate-500" />

@@ -32,6 +32,7 @@ import {
   Trophy,
   XCircle,
   Check,
+  RefreshCw,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuthStore } from '@/store/authStore';
@@ -40,6 +41,7 @@ import MarkdownExplanation from '@/components/MarkdownExplanation';
 import QuestionNoteBox from '@/components/QuestionNoteBox';
 import SessionReviewModal from '@/components/SessionReviewModal';
 import ResetProgressModal from '@/components/ResetProgressModal';
+import { clearOfflineAnswers } from '@/lib/practice-sync';
 
 async function fetchOverview() {
   const res = await fetch('/api/progress/overview', {
@@ -115,6 +117,7 @@ function ReviewContent() {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [activeNoteQuestionId, setActiveNoteQuestionId] = useState<string | null>(null);
   const [isStartingPractice, setIsStartingPractice] = useState<boolean>(false);
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [localMockExams, setLocalMockExams] = useState<any[]>([]);
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [selectedSessionForModal, setSelectedSessionForModal] = useState<{
@@ -272,7 +275,13 @@ function ReviewContent() {
   };
 
   const handleDeletePracticeSession = async (sessionId: string) => {
-    if (!window.confirm('Bạn có chắc muốn xóa phiên luyện tập này?')) return;
+    if (
+      !window.confirm(
+        'Bạn có chắc muốn xóa phiên luyện tập này? Toàn bộ câu làm đúng/sai của phiên này cũng sẽ được xóa khỏi danh sách câu đã làm.'
+      )
+    ) {
+      return;
+    }
     try {
       const res = await fetch(`/api/practice-sessions/${sessionId}`, {
         method: 'DELETE',
@@ -280,13 +289,51 @@ function ReviewContent() {
         credentials: 'include',
       });
       if (res.ok) {
-        toast.success('Đã xóa phiên luyện tập');
-        refetchPractice();
+        clearOfflineAnswers(sessionId);
+        toast.success('Đã xóa phiên luyện tập và cập nhật lại danh sách câu đã làm');
+        await Promise.all([
+          refetchPractice(),
+          queryClient.invalidateQueries({ queryKey: ['reviewQuestions'] }),
+          queryClient.invalidateQueries({ queryKey: ['questions'] }),
+          queryClient.invalidateQueries({ queryKey: ['questionDetail'] }),
+          queryClient.invalidateQueries({ queryKey: ['progressOverview'] }),
+          queryClient.invalidateQueries({ queryKey: ['progressDomains'] }),
+          queryClient.invalidateQueries({ queryKey: ['practiceSessionsList'] }),
+          queryClient.invalidateQueries({ queryKey: ['practiceQuestions', sessionId] }),
+        ]);
       } else {
         toast.error('Không thể xóa phiên luyện tập');
       }
     } catch {
       toast.error('Lỗi khi xóa phiên');
+    }
+  };
+
+  const handleResync = async () => {
+    try {
+      setIsSyncing(true);
+      const res = await fetch('/api/progress/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ questionBankId: currentBankId || 'all' }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Đồng bộ lại thất bại');
+      await Promise.all([
+        refetch(),
+        refetchPractice(),
+        refetchMockExams(),
+        queryClient.invalidateQueries({ queryKey: ['progressOverview'] }),
+        queryClient.invalidateQueries({ queryKey: ['progressDomains'] }),
+        queryClient.invalidateQueries({ queryKey: ['questions'] }),
+        queryClient.invalidateQueries({ queryKey: ['practiceSessionsList'] }),
+      ]);
+      toast.success(data.message || 'Đã đồng bộ lại dữ liệu thành công!');
+    } catch (err: any) {
+      toast.error(err.message || 'Lỗi khi đồng bộ lại');
+    } finally {
+      setIsSyncing(false);
     }
   };
 
@@ -471,6 +518,16 @@ function ReviewContent() {
           >
             <Play className="w-3.5 h-3.5 mr-1.5 fill-white" />
             Luyện tập bộ lọc hiện tại
+          </button>
+
+          <button
+            onClick={handleResync}
+            disabled={isSyncing}
+            className="px-3 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-extrabold text-xs rounded-xl shadow-xs flex items-center justify-center transition active:scale-95 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+            title="Đồng bộ lại toàn bộ câu đã làm theo các phiên luyện tập & bài thi thử hiện có"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 mr-1.5 text-indigo-600 ${isSyncing ? 'animate-spin' : ''}`} />
+            {isSyncing ? 'Đang đồng bộ...' : 'Đồng bộ lại'}
           </button>
 
           <button

@@ -278,12 +278,9 @@ export default function Navbar() {
                             <span className="text-xs font-bold text-slate-800 group-hover:text-amber-900 whitespace-nowrap">
                               Nạp / Xuất Metadata
                             </span>
-                            <span className="px-2 py-0.5 bg-amber-100 text-amber-900 text-[10px] font-extrabold rounded-md whitespace-nowrap shrink-0 border border-amber-300">
-                              Máy cty
-                            </span>
                           </div>
                           <div className="text-[10px] font-medium text-slate-400 mt-0.5 truncate">
-                            Đồng bộ tiến độ học từ máy công ty
+                            Sao lưu &amp; đồng bộ tiến độ học tập
                           </div>
                         </div>
                       </button>
@@ -392,13 +389,10 @@ export default function Navbar() {
                     setSyncModalOpen(true);
                   }}
                   className="px-2.5 py-1.5 rounded-xl hover:text-slate-900 hover:bg-amber-50/80 text-slate-700 transition-all flex items-center gap-1.5 cursor-pointer border border-transparent hover:border-amber-200"
-                  title="Nạp hoặc xuất tiến độ học tập trên máy công ty"
+                  title="Nạp hoặc xuất dữ liệu tiến độ học tập"
                 >
                   <Download className="w-3.5 h-3.5 text-amber-600" />
                   <span className="text-xs font-bold">Nạp / Xuất</span>
-                  <span className="px-1.5 py-0.5 bg-amber-100 text-amber-900 text-[9px] font-extrabold rounded-md whitespace-nowrap border border-amber-300">
-                    Máy cty
-                  </span>
                 </button>
               </nav>
             )}
@@ -573,12 +567,9 @@ export default function Navbar() {
                 <div className="flex-1 min-w-0">
                   <div className="font-extrabold text-xs flex items-center justify-between gap-1.5">
                     <span>Nạp / Xuất Metadata</span>
-                    <span className="px-1.5 py-0.5 bg-amber-200 text-amber-950 text-[10px] font-bold rounded-md whitespace-nowrap shrink-0 border border-amber-300">
-                      Máy cty
-                    </span>
                   </div>
                   <div className="text-[10px] text-amber-700 font-medium mt-0.5 truncate">
-                    Đồng bộ dữ liệu học từ máy công ty
+                    Sao lưu &amp; đồng bộ dữ liệu học tập
                   </div>
                 </div>
               </button>
@@ -708,12 +699,9 @@ export default function Navbar() {
                 <div className="flex-1 min-w-0">
                   <div className="font-extrabold text-xs flex items-center justify-between gap-1.5">
                     <span>Nạp / Xuất Metadata</span>
-                    <span className="px-1.5 py-0.5 bg-amber-200 text-amber-950 text-[10px] font-bold rounded-md whitespace-nowrap shrink-0 border border-amber-300">
-                      Máy cty
-                    </span>
                   </div>
                   <div className="text-[10px] text-amber-700 font-medium mt-0.5 truncate">
-                    Đồng bộ dữ liệu học từ máy công ty
+                    Sao lưu &amp; đồng bộ dữ liệu học tập
                   </div>
                 </div>
               </button>

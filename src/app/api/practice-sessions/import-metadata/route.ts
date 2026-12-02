@@ -126,7 +126,7 @@ export async function POST(req: NextRequest) {
             data: {
               userId,
               questionBankId,
-              title: `Phiên luyện tập từ máy công ty (${formattedDate})`,
+              title: `Phiên luyện tập đã đồng bộ (${formattedDate})`,
               mode: 'OFFLINE_IMPORT',
               sourceType: 'ALL',
               questionIds: JSON.stringify(sessionQIds),

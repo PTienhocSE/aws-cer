@@ -26,6 +26,7 @@ import {
   Compass,
   Download,
   Upload,
+  RefreshCw,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import PracticeSyncModal from '@/components/PracticeSyncModal';
@@ -52,6 +53,34 @@ export default function ProfilePage() {
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [syncDefaultTab, setSyncDefaultTab] = useState<'export' | 'import'>('import');
   const [resetModalOpen, setResetModalOpen] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+
+  const handleResync = async () => {
+    try {
+      setIsSyncing(true);
+      const res = await fetch('/api/progress/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Đồng bộ thất bại');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['progressOverview'] }),
+        queryClient.invalidateQueries({ queryKey: ['progressDomains'] }),
+        queryClient.invalidateQueries({ queryKey: ['reviewQuestions'] }),
+        queryClient.invalidateQueries({ queryKey: ['questions'] }),
+        queryClient.invalidateQueries({ queryKey: ['practiceSessionsList'] }),
+        queryClient.invalidateQueries({ queryKey: ['reviewPracticeSessions'] }),
+      ]);
+      toast.success(data.message || 'Đã đồng bộ lại dữ liệu học tập!');
+    } catch (err: any) {
+      toast.error(err.message || 'Lỗi khi đồng bộ lại');
+    } finally {
+      setIsSyncing(false);
+    }
+  };
 
   const { data: overview } = useQuery({
     queryKey: ['progressOverview'],
@@ -351,22 +380,22 @@ export default function ProfilePage() {
         </div>
       </div>
 
-      {/* 4. Offline & Work Device Sync Card */}
+      {/* 4. Offline & Multi-Device Sync Card */}
       <div className="card-saas p-5 sm:p-6 space-y-4 border-l-4 border-l-amber-500">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-3">
           <div>
             <h2 className="text-sm sm:text-base font-black text-slate-900 flex items-center">
               <Sparkles className="w-5 h-5 mr-2 text-amber-500 shrink-0" />
-              <span>Đồng bộ tiến độ học từ laptop công ty (Metadata Sync)</span>
+              <span>Đồng bộ &amp; Sao lưu tiến độ học (Nạp / Xuất Data)</span>
             </h2>
             <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5">
-              Nạp dữ liệu khi làm ở trình duyệt công ty không đăng nhập để tính điểm, lưu phiên và tăng lịch SRS
+              Nạp hoặc xuất dữ liệu học tập khi làm ở trình duyệt không đăng nhập để tính điểm, lưu phiên và cập nhật lịch SRS
             </p>
           </div>
         </div>
 
         <p className="text-xs text-slate-600 leading-relaxed">
-          Bạn làm bài ở laptop công ty bị chặn mạng không thể đăng nhập? Chỉ cần bấm <b>&quot;Xuất Metadata&quot;</b> ở máy công ty (file JSON siêu nhẹ), sau đó vào đây bấm <b>&quot;Nạp file Metadata vào tài khoản&quot;</b>. Các câu trùng lặp vẫn được tính thêm lượt học và tính lại lịch ôn tập Spaced Repetition.
+          Bạn làm bài trên trình duyệt chưa đăng nhập? Chỉ cần bấm <b>&quot;Xuất dữ liệu&quot;</b> (file JSON siêu nhẹ), sau đó vào đây bấm <b>&quot;Nạp file Metadata vào tài khoản&quot;</b>. Các câu trùng lặp vẫn được tính thêm lượt học và tính lại lịch ôn tập Spaced Repetition.
         </p>
 
         <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -390,6 +419,16 @@ export default function ProfilePage() {
           >
             <Download className="w-4 h-4 text-slate-500" />
             <span>Xuất dữ liệu từ máy này</span>
+          </button>
+
+          <button
+            onClick={handleResync}
+            disabled={isSyncing}
+            className="px-4 py-2.5 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 font-extrabold text-xs rounded-xl transition flex items-center gap-2 cursor-pointer disabled:opacity-50"
+            title="Đồng bộ lại danh sách câu đã làm theo các phiên và bài thi hiện có"
+          >
+            <RefreshCw className={`w-4 h-4 text-indigo-600 ${isSyncing ? 'animate-spin' : ''}`} />
+            <span>{isSyncing ? 'Đang đồng bộ...' : 'Đồng bộ lại tiến độ'}</span>
           </button>
         </div>
       </div>

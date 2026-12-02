@@ -53,6 +53,37 @@ export default function PracticeSyncModal({
   const [importRecords, setImportRecords] = useState<QuestionAnswerMetadata[]>([]);
   const [parseError, setParseError] = useState<string | null>(null);
   const [isSubmittingImport, setIsSubmittingImport] = useState(false);
+  const [isResyncing, setIsResyncing] = useState(false);
+
+  const handleResyncProgress = async () => {
+    try {
+      setIsResyncing(true);
+      const res = await fetch('/api/progress/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Đồng bộ lại thất bại');
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['practiceSessionsList'] }),
+        queryClient.invalidateQueries({ queryKey: ['reviewPracticeSessions'] }),
+        queryClient.invalidateQueries({ queryKey: ['reviewQuestions'] }),
+        queryClient.invalidateQueries({ queryKey: ['questions'] }),
+        queryClient.invalidateQueries({ queryKey: ['questionDetail'] }),
+        queryClient.invalidateQueries({ queryKey: ['progressOverview'] }),
+        queryClient.invalidateQueries({ queryKey: ['progressDomains'] }),
+      ]);
+      toast.success(data.message || 'Đã đồng bộ lại tiến độ học thành công!');
+    } catch (err: any) {
+      toast.error(err.message || 'Lỗi khi đồng bộ lại tiến độ');
+    } finally {
+      setIsResyncing(false);
+    }
+  };
 
   useEffect(() => {
     setActiveTab(defaultTab);
@@ -219,16 +250,28 @@ export default function PracticeSyncModal({
                 Đồng bộ dữ liệu học tập Offline
               </h2>
               <p className="text-xs text-slate-500 font-medium">
-                Xuất/Nhập metadata khi làm ở máy công ty hoặc trình duyệt không đăng nhập
+                Xuất/Nhập dữ liệu tiến độ khi học trên trình duyệt không đăng nhập hoặc chuyển thiết bị
               </p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleResyncProgress}
+              disabled={isResyncing}
+              className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+              title="Đồng bộ lại toàn bộ câu đã làm theo các phiên luyện tập & bài thi hiện có"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isResyncing ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">{isResyncing ? 'Đang đồng bộ...' : 'Đồng bộ lại'}</span>
+            </button>
+            <button
+              onClick={onClose}
+              className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Tab Switcher */}
@@ -242,7 +285,7 @@ export default function PracticeSyncModal({
             }`}
           >
             <Download className="w-4 h-4" />
-            <span>1. Xuất Metadata (Ở máy công ty)</span>
+            <span>1. Xuất dữ liệu (Export)</span>
           </button>
           <button
             onClick={() => setActiveTab('import')}
@@ -253,7 +296,7 @@ export default function PracticeSyncModal({
             }`}
           >
             <Upload className="w-4 h-4" />
-            <span>2. Nạp vào tài khoản (Máy cá nhân)</span>
+            <span>2. Nạp vào tài khoản (Import)</span>
           </button>
         </div>
 
@@ -374,7 +417,7 @@ export default function PracticeSyncModal({
               <div className="p-5 border-2 border-dashed border-slate-200 hover:border-amber-400 rounded-2xl bg-slate-50/50 text-center space-y-2 transition">
                 <Upload className="w-8 h-8 text-amber-500 mx-auto" />
                 <div className="text-xs font-bold text-slate-700">
-                  Chọn file JSON đã xuất từ laptop công ty
+                  Chọn file JSON dữ liệu đã xuất trước đó
                 </div>
                 <p className="text-[11px] text-slate-400">Hỗ trợ file .json được xuất từ trang này</p>
                 <label className="inline-block px-4 py-2 bg-white border border-slate-200 hover:border-amber-400 text-slate-800 text-xs font-black rounded-xl shadow-2xs transition cursor-pointer">
