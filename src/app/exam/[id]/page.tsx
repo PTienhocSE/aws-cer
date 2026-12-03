@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import MarkdownExplanation from '@/components/MarkdownExplanation';
+import { recordLocalAnswer } from '@/lib/practice-sync';
 
 interface ExamSettings {
   examMode: 'STANDARD' | 'PRACTICE';
@@ -254,6 +255,28 @@ function MockExamRunnerContent() {
         };
       });
 
+      // Also persist answered questions to unified localStorage session registry so Export/Questions/Review work offline
+      const recordAnswersLocally = () => {
+        evaluatedAnswers.forEach((ans: any) => {
+          const q = ans.question;
+          const qId = ans.questionId || q?.id;
+          let selectedIds: string[] = [];
+          try {
+            selectedIds = JSON.parse(ans.selectedOptionIds || '[]');
+          } catch {}
+          if (!qId || selectedIds.length === 0) return;
+          const correctOptionIds = (q?.options || []).filter((o: any) => o.isCorrect).map((o: any) => o.id);
+          recordLocalAnswer(`exam_${examAttemptId}`, qId, {
+            selectedOptionIds: selectedIds,
+            correctOptionIds,
+            isCorrect: Boolean(ans.isCorrect),
+            sessionTitle: attempt.bankName || 'Bài thi thử Offline',
+            answeredAt: new Date().toISOString(),
+          });
+        });
+      };
+      recordAnswersLocally();
+
       const totalQuestions = attempt.answers.length;
       const accuracy = totalQuestions > 0 ? correctCount / totalQuestions : 0;
       const score = Math.round(100 + accuracy * 900);
@@ -292,6 +315,25 @@ function MockExamRunnerContent() {
         selectedOptionIds: data.selectedOptionIds,
         isFlagged: data.isFlagged,
       }));
+
+      // Save all answered questions from this exam into unified localStorage offline registry
+      if (attempt?.answers && examAttemptId) {
+        const now = new Date().toISOString();
+        attempt.answers.forEach((ans: any) => {
+          const q = ans.question;
+          const qId = ans.questionId || q?.id;
+          const selectedIds = answersMap[qId]?.selectedOptionIds || [];
+          if (!qId || selectedIds.length === 0 || !q?.options) return;
+          const correctOptionIds = q.options.filter((o: any) => o.isCorrect).map((o: any) => o.id);
+          recordLocalAnswer(`exam_${examAttemptId}`, qId, {
+            selectedOptionIds: selectedIds,
+            correctOptionIds,
+            isCorrect: evaluateQuestionCorrect(q, selectedIds),
+            sessionTitle: attempt.bankName || 'Bài thi thử',
+            answeredAt: now,
+          });
+        });
+      }
 
       const timeSpentSeconds = isPracticeMode
         ? elapsedPracticeSeconds
@@ -453,6 +495,22 @@ function MockExamRunnerContent() {
   const handleCheckQuestionAnswer = (questionId: string) => {
     const state = answersMap[questionId];
     if (!state || state.selectedOptionIds.length === 0) return;
+
+    const matchingAns = attempt?.answers?.find(
+      (a: any) => (a.questionId || a.question?.id) === questionId
+    );
+    const q = matchingAns?.question;
+    if (q && examAttemptId) {
+      const correctOptionIds = (q.options || []).filter((o: any) => o.isCorrect).map((o: any) => o.id);
+      const isCorrect = evaluateQuestionCorrect(q, state.selectedOptionIds);
+      recordLocalAnswer(`exam_${examAttemptId}`, questionId, {
+        selectedOptionIds: state.selectedOptionIds,
+        correctOptionIds,
+        isCorrect,
+        sessionTitle: attempt?.bankName || 'Luyện tập thi thử',
+        answeredAt: new Date().toISOString(),
+      });
+    }
 
     setCheckedQuestions((prev) => {
       const updated = { ...prev, [questionId]: true };

@@ -23,13 +23,36 @@ import {
   Trash2,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { clearAllLearningCache } from '@/lib/practice-sync';
+import {
+  clearAllLearningCache,
+  getLocalQuestionProgressMap,
+} from '@/lib/practice-sync';
+import { useAuthStore } from '@/store/authStore';
 import QuestionNoteBox from '@/components/QuestionNoteBox';
 import HighlightableText from '@/components/HighlightableText';
 import MarkdownExplanation from '@/components/MarkdownExplanation';
 import QuestionDetailModal from '@/components/QuestionDetailModal';
 
-async function fetchQuestions({ domainId, difficulty, status, search, page }: any) {
+async function fetchQuestions({ domainId, difficulty, status, search, page, isAuthenticated }: any) {
+  if (!isAuthenticated) {
+    const localProgress = getLocalQuestionProgressMap();
+    const res = await fetch('/api/questions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        domainId: domainId || undefined,
+        difficulty: difficulty || undefined,
+        status,
+        search: search || undefined,
+        page,
+        limit: 10,
+        localProgress,
+      }),
+    });
+    if (!res.ok) throw new Error('Failed to fetch questions');
+    return res.json();
+  }
+
   const params = new URLSearchParams();
   if (domainId) params.append('domainId', domainId);
   if (difficulty) params.append('difficulty', difficulty);
@@ -58,6 +81,7 @@ async function fetchDomains() {
 export default function QuestionBankPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { user, hydrated } = useAuthStore();
 
   const [domainId, setDomainId] = useState('');
   const [difficulty, setDifficulty] = useState('');
@@ -74,8 +98,17 @@ export default function QuestionBankPage() {
   }, []);
 
   const { data, isLoading } = useQuery({
-    queryKey: ['questions', { domainId, difficulty, status, search, page }],
-    queryFn: () => fetchQuestions({ domainId, difficulty, status, search, page }),
+    queryKey: ['questions', { domainId, difficulty, status, search, page, userId: user?.id || 'guest' }],
+    queryFn: () =>
+      fetchQuestions({
+        domainId,
+        difficulty,
+        status,
+        search,
+        page,
+        isAuthenticated: !!user,
+      }),
+    enabled: hydrated,
   });
 
   const { data: detailData, isLoading: isDetailLoading } = useQuery({
@@ -102,14 +135,37 @@ export default function QuestionBankPage() {
 
   const handleStartPracticeFiltered = async () => {
     try {
+      const localMap = !user ? getLocalQuestionProgressMap() : {};
+      const localAnsweredIds = Object.keys(localMap);
+      const localIncorrectIds = localAnsweredIds.filter(
+        (id) => localMap[id]?.lastAnswerCorrect === false
+      );
+      const localCorrectIds = localAnsweredIds.filter(
+        (id) => localMap[id]?.lastAnswerCorrect === true
+      );
+
       const res = await fetch('/api/practice-sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ domainId, difficulty, status, limit: 15 }),
+        body: JSON.stringify({
+          domainId,
+          difficulty,
+          status,
+          limit: 15,
+          ...(!user
+            ? {
+                localAnsweredIds,
+                localIncorrectIds,
+                localCorrectIds,
+              }
+            : {}),
+        }),
       });
       const result = await res.json();
       if (result.sessionId) {
         router.push(`/practice/${result.sessionId}`);
+      } else if (result.error) {
+        toast.error(result.error);
       }
     } catch (e) {
       console.error(e);
@@ -274,9 +330,9 @@ export default function QuestionBankPage() {
       </div>
 
       {/* Questions List */}
-      {isLoading ? (
+      {!hydrated || isLoading || !data ? (
         <div className="text-center py-12 text-slate-400 text-sm font-semibold">Đang tải danh sách câu hỏi...</div>
-      ) : data?.questions?.length === 0 ? (
+      ) : !data.questions || data.questions.length === 0 ? (
         <div className="text-center py-12 card-saas text-slate-500 text-sm">
           Không tìm thấy câu hỏi phù hợp với bộ lọc.
         </div>

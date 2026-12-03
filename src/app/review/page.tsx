@@ -41,7 +41,11 @@ import MarkdownExplanation from '@/components/MarkdownExplanation';
 import QuestionNoteBox from '@/components/QuestionNoteBox';
 import SessionReviewModal from '@/components/SessionReviewModal';
 import ResetProgressModal from '@/components/ResetProgressModal';
-import { clearOfflineAnswers } from '@/lib/practice-sync';
+import {
+  clearOfflineAnswers,
+  getLocalQuestionProgressMap,
+  getLocalSessionStatsMap,
+} from '@/lib/practice-sync';
 
 async function fetchOverview() {
   const res = await fetch('/api/progress/overview', {
@@ -69,7 +73,28 @@ async function fetchQuestions(params: {
   page: number;
   limit: number;
   questionBankId?: string | null;
+  isAuthenticated?: boolean;
 }) {
+  if (!params.isAuthenticated) {
+    const localProgress = getLocalQuestionProgressMap();
+    const res = await fetch('/api/questions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-guest-mode': '1' },
+      credentials: 'include',
+      body: JSON.stringify({
+        status: params.status,
+        domainId: params.domainId || undefined,
+        search: params.search || undefined,
+        page: params.page,
+        limit: params.limit,
+        questionBankId: params.questionBankId || undefined,
+        localProgress,
+      }),
+    });
+    if (!res.ok) throw new Error('Failed to fetch questions');
+    return res.json();
+  }
+
   const sp = new URLSearchParams();
   if (params.status) sp.set('status', params.status);
   if (params.domainId) sp.set('domainId', params.domainId);
@@ -102,7 +127,7 @@ function ReviewContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
-  const { user } = useAuthStore();
+  const { user, hydrated } = useAuthStore();
 
   const urlStatus = searchParams.get('status');
   const urlTab = searchParams.get('tab');
@@ -143,7 +168,7 @@ function ReviewContent() {
   });
 
   const { data: questionsData, isLoading: questionsLoading, refetch } = useQuery({
-    queryKey: ['reviewQuestions', currentBankId, statusFilter, selectedDomainId, searchQuery, page, limit],
+    queryKey: ['reviewQuestions', currentBankId, statusFilter, selectedDomainId, searchQuery, page, limit, user?.id || 'guest'],
     queryFn: () =>
       fetchQuestions({
         status: statusFilter,
@@ -152,21 +177,47 @@ function ReviewContent() {
         page,
         limit,
         questionBankId: currentBankId,
+        isAuthenticated: !!user,
       }),
-    enabled: activeTab === 'questions',
+    enabled: hydrated && activeTab === 'questions',
   });
 
   const { data: practiceSessionsData, isLoading: practiceLoading, refetch: refetchPractice } = useQuery({
-    queryKey: ['reviewPracticeSessions', currentBankId],
+    queryKey: ['reviewPracticeSessions', currentBankId, user?.id || 'guest'],
     queryFn: async () => {
       const url = currentBankId
         ? `/api/practice-sessions?questionBankId=${encodeURIComponent(currentBankId)}`
         : '/api/practice-sessions';
       const res = await fetch(url, { headers: { 'x-guest-mode': '1' }, credentials: 'include' });
       if (!res.ok) return { sessions: [] };
-      return res.json();
+      const data = await res.json();
+
+      if (!user && Array.isArray(data.sessions)) {
+        const localStats = getLocalSessionStatsMap();
+        data.sessions = data.sessions.map((s: any) => {
+          const ls = localStats[s.id];
+          if (!ls || ls.answeredCount === 0) return s;
+          const answeredCount = Math.max(s.answeredCount || 0, ls.answeredCount);
+          const correctCount =
+            ls.answeredCount >= (s.answeredCount || 0) ? ls.correctCount : s.correctCount;
+          const incorrectCount = answeredCount - correctCount;
+          const isCompleted = s.totalQuestions > 0 && answeredCount >= s.totalQuestions;
+          const accuracyRate =
+            answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 0;
+          return {
+            ...s,
+            answeredCount,
+            correctCount,
+            incorrectCount,
+            isCompleted,
+            accuracyRate,
+          };
+        });
+      }
+
+      return data;
     },
-    enabled: activeTab === 'practice',
+    enabled: hydrated && activeTab === 'practice',
   });
 
   const { data: mockExamsData, isLoading: mockExamsLoading, refetch: refetchMockExams } = useQuery({
@@ -394,6 +445,15 @@ function ReviewContent() {
   const handleStartPractice = async (mode: string, status?: string, limitCount: number = 15) => {
     try {
       setIsStartingPractice(true);
+      const localMap = !user ? getLocalQuestionProgressMap() : {};
+      const localAnsweredIds = Object.keys(localMap);
+      const localIncorrectIds = localAnsweredIds.filter(
+        (id) => localMap[id]?.lastAnswerCorrect === false
+      );
+      const localCorrectIds = localAnsweredIds.filter(
+        (id) => localMap[id]?.lastAnswerCorrect === true
+      );
+
       const res = await fetch('/api/practice-sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-guest-mode': '1' },
@@ -404,6 +464,13 @@ function ReviewContent() {
           domainId: selectedDomainId || undefined,
           questionBankId: currentBankId,
           limit: limitCount,
+          ...(!user
+            ? {
+                localAnsweredIds,
+                localIncorrectIds,
+                localCorrectIds,
+              }
+            : {}),
         }),
       });
       const data = await res.json();

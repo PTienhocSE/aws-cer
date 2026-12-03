@@ -1,5 +1,5 @@
 /**
- * Helper quản lý Export / Import Metadata tiến độ làm bài khi làm ở trình duyệt không đăng nhập (máy công ty)
+ * Helper quản lý Export / Import Metadata tiến độ làm bài khi làm ở trình duyệt không đăng nhập
  */
 
 export interface QuestionAnswerMetadata {
@@ -93,19 +93,49 @@ export function getLocalAnswersForSession(sessionId: string): QuestionAnswerMeta
   }
 }
 
+export interface LocalQuestionProgressSummary {
+  attempts: number;
+  correctAttempts: number;
+  incorrectAttempts: number;
+  lastAnswerCorrect: boolean;
+  masteryStatus: string;
+  lastReviewedAt: string;
+}
+
 /**
- * Quét toàn bộ localStorage để lấy tất cả câu hỏi đã làm offline
+ * Lấy map câu trả lời theo questionId của 1 session cụ thể từ localStorage
+ */
+export function getLocalAnswersMapForSession(
+  sessionId: string
+): Record<string, QuestionAnswerMetadata> {
+  const list = getLocalAnswersForSession(sessionId);
+  const map: Record<string, QuestionAnswerMetadata> = {};
+  for (const item of list) {
+    if (item.questionId) {
+      map[item.questionId] = item;
+    }
+  }
+  return map;
+}
+
+/**
+ * Quét toàn bộ localStorage để lấy tất cả câu hỏi đã làm offline (bao gồm Practice sessions & kết quả Mock Exam)
  */
 export function getAllOfflineAnswers(): QuestionAnswerMetadata[] {
   if (typeof window === 'undefined' || !window.localStorage) return [];
 
   const results: QuestionAnswerMetadata[] = [];
+  const recordedExamSessionKeys = new Set<string>();
+
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
       if (key && key.startsWith('aws_cer_session_') && key.endsWith('_answers')) {
         const sessionId = key.replace('aws_cer_session_', '').replace('_answers', '');
         const saved = JSON.parse(localStorage.getItem(key) || '{}');
+        if (sessionId.startsWith('exam_')) {
+          recordedExamSessionKeys.add(sessionId);
+        }
         Object.entries(saved).forEach(([questionId, val]: [string, any]) => {
           results.push({
             sessionId: val.sessionId || sessionId,
@@ -118,11 +148,117 @@ export function getAllOfflineAnswers(): QuestionAnswerMetadata[] {
         });
       }
     }
+
+    // Also include submitted mock exam results saved in localStorage if not already recorded via exam_ session
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith('aws_cer_mock_exam_result_')) {
+        const examId = key.replace('aws_cer_mock_exam_result_', '');
+        const examSessionId = `exam_${examId}`;
+        if (recordedExamSessionKeys.has(examSessionId)) continue;
+
+        const parsed = JSON.parse(localStorage.getItem(key) || '{}');
+        const attempt = parsed?.attempt;
+        if (!attempt?.answers) continue;
+
+        const submittedAt = attempt.submittedAt || new Date().toISOString();
+        for (const ans of attempt.answers) {
+          const q = ans.question;
+          const qId = ans.questionId || q?.id;
+          if (!qId) continue;
+
+          let selectedIds: string[] = [];
+          try {
+            const raw = ans.selectedOptionIds;
+            selectedIds = typeof raw === 'string' ? JSON.parse(raw) : raw || [];
+          } catch {
+            selectedIds = [];
+          }
+          if (selectedIds.length === 0) continue;
+
+          const correctIds = Array.isArray(q?.options)
+            ? q.options.filter((o: any) => o.isCorrect).map((o: any) => o.id)
+            : [];
+
+          results.push({
+            sessionId: examSessionId,
+            questionId: qId,
+            isCorrect: Boolean(ans.isCorrect),
+            selectedOptionIds: selectedIds,
+            correctOptionIds: correctIds,
+            answeredAt: submittedAt,
+          });
+        }
+      }
+    }
   } catch (err) {
     console.error('Error scanning offline answers:', err);
   }
 
   return results;
+}
+
+/**
+ * Thống kê nhanh theo từng sessionId từ localStorage
+ */
+export function getLocalSessionStatsMap(): Record<
+  string,
+  { answeredCount: number; correctCount: number; incorrectCount: number }
+> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  const statsMap: Record<
+    string,
+    { answeredCount: number; correctCount: number; incorrectCount: number }
+  > = {};
+
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith('aws_cer_session_') || !key.endsWith('_answers')) continue;
+      const sessionId = key.replace('aws_cer_session_', '').replace('_answers', '');
+      const saved = JSON.parse(localStorage.getItem(key) || '{}');
+      const entries = Object.values(saved) as any[];
+      const answeredCount = entries.length;
+      const correctCount = entries.filter((e) => Boolean(e?.isCorrect)).length;
+      statsMap[sessionId] = {
+        answeredCount,
+        correctCount,
+        incorrectCount: answeredCount - correctCount,
+      };
+    }
+  } catch {}
+
+  return statsMap;
+}
+
+/**
+ * Tổng hợp trạng thái từng câu hỏi đã làm trong localStorage (dùng khi chưa đăng nhập)
+ */
+export function getLocalQuestionProgressMap(): Record<string, LocalQuestionProgressSummary> {
+  const all = getAllOfflineAnswers();
+  const sorted = [...all].sort(
+    (a, b) =>
+      new Date(a.answeredAt || 0).getTime() - new Date(b.answeredAt || 0).getTime()
+  );
+
+  const progressMap: Record<string, LocalQuestionProgressSummary> = {};
+  for (const item of sorted) {
+    if (!item.questionId) continue;
+    const prev = progressMap[item.questionId];
+    const attempts = (prev?.attempts || 0) + 1;
+    const correctAttempts = (prev?.correctAttempts || 0) + (item.isCorrect ? 1 : 0);
+    const incorrectAttempts = (prev?.incorrectAttempts || 0) + (item.isCorrect ? 0 : 1);
+
+    progressMap[item.questionId] = {
+      attempts,
+      correctAttempts,
+      incorrectAttempts,
+      lastAnswerCorrect: Boolean(item.isCorrect),
+      masteryStatus: correctAttempts >= 3 && item.isCorrect ? 'REVIEWING' : 'LEARNING',
+      lastReviewedAt: item.answeredAt || new Date().toISOString(),
+    };
+  }
+  return progressMap;
 }
 
 /**

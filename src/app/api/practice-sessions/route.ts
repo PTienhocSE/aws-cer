@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { getAuthUserOrDemo } from '@/lib/auth';
+import { getAuthUserOrDemo, getAuthenticatedUser } from '@/lib/auth';
 import { shuffleAndTake, takeFromPriorityGroups } from '@/lib/practice-selection';
 
 export async function GET(req: NextRequest) {
@@ -87,6 +87,7 @@ export async function POST(req: NextRequest) {
     const authUser = await getAuthUserOrDemo(req);
     if (!authUser) return NextResponse.json({ error: 'Chưa đăng nhập' }, { status: 401 });
     const userId = authUser.userId;
+    const realAuthUser = await getAuthenticatedUser(req);
     const body = await req.json();
     const bankId = body.questionBankId || authUser.activeQuestionBankId;
     if (!bankId) {
@@ -94,6 +95,9 @@ export async function POST(req: NextRequest) {
     }
     const { mode = 'CUSTOM', domainId, status, limit = 15 } = body;
     const safeLimit = Math.min(100, Math.max(1, Number(limit) || 15));
+    const localAnsweredIds: string[] = Array.isArray(body.localAnsweredIds) ? body.localAnsweredIds : [];
+    const localIncorrectIds: string[] = Array.isArray(body.localIncorrectIds) ? body.localIncorrectIds : [];
+    const localCorrectIds: string[] = Array.isArray(body.localCorrectIds) ? body.localCorrectIds : [];
 
     if (domainId) {
       const domain = await prisma.domain.findFirst({
@@ -204,13 +208,16 @@ export async function POST(req: NextRequest) {
 
     if (mode === 'NEXT_BATCH') {
       const excludeIds: string[] = Array.isArray(body.excludeQuestionIds) ? body.excludeQuestionIds : [];
+      const effectiveExcludeIds = !realAuthUser
+        ? Array.from(new Set([...excludeIds, ...localAnsweredIds]))
+        : excludeIds;
 
       const unanswered = await prisma.question.findMany({
         where: {
           questionBankId: bankId,
           ...(domainId ? { domainId } : {}),
-          id: { notIn: excludeIds },
-          progresses: { none: { userId } },
+          id: { notIn: effectiveExcludeIds },
+          ...(realAuthUser ? { progresses: { none: { userId } } } : {}),
         },
         select: { id: true },
         take: safeLimit,
@@ -270,16 +277,33 @@ export async function POST(req: NextRequest) {
     if (domainId) {
       questionWhere.domainId = domainId;
     }
-    if (status === 'INCORRECT') {
-      questionWhere.progresses = { some: { userId, lastAnswerCorrect: false } };
-    } else if (status === 'CORRECT') {
-      questionWhere.progresses = { some: { userId, lastAnswerCorrect: true } };
-    } else if (status === 'ANSWERED') {
-      questionWhere.progresses = { some: { userId } };
-    } else if (status === 'BOOKMARKED') {
-      questionWhere.bookmarks = { some: { userId } };
-    } else if (status === 'UNANSWERED') {
-      questionWhere.progresses = { none: { userId } };
+
+    if (!realAuthUser) {
+      if (status === 'INCORRECT') {
+        questionWhere.id = localIncorrectIds.length > 0 ? { in: localIncorrectIds } : 'unauthenticated-no-matches';
+      } else if (status === 'CORRECT') {
+        questionWhere.id = localCorrectIds.length > 0 ? { in: localCorrectIds } : 'unauthenticated-no-matches';
+      } else if (status === 'ANSWERED') {
+        questionWhere.id = localAnsweredIds.length > 0 ? { in: localAnsweredIds } : 'unauthenticated-no-matches';
+      } else if (status === 'UNANSWERED') {
+        if (localAnsweredIds.length > 0) {
+          questionWhere.id = { notIn: localAnsweredIds };
+        }
+      } else if (status === 'BOOKMARKED') {
+        questionWhere.id = 'unauthenticated-no-matches';
+      }
+    } else {
+      if (status === 'INCORRECT') {
+        questionWhere.progresses = { some: { userId, lastAnswerCorrect: false } };
+      } else if (status === 'CORRECT') {
+        questionWhere.progresses = { some: { userId, lastAnswerCorrect: true } };
+      } else if (status === 'ANSWERED') {
+        questionWhere.progresses = { some: { userId } };
+      } else if (status === 'BOOKMARKED') {
+        questionWhere.bookmarks = { some: { userId } };
+      } else if (status === 'UNANSWERED') {
+        questionWhere.progresses = { none: { userId } };
+      }
     }
 
     let questionIds: string[] = [];

@@ -28,16 +28,39 @@ import {
 import toast from 'react-hot-toast';
 import { useAuthStore } from '@/store/authStore';
 import PracticeSyncModal from '@/components/PracticeSyncModal';
-import { clearOfflineAnswers } from '@/lib/practice-sync';
+import { clearOfflineAnswers, getLocalSessionStatsMap } from '@/lib/practice-sync';
 
-async function fetchPracticeSessions(bankId?: string | null) {
+async function fetchPracticeSessions(bankId?: string | null, isAuthenticated?: boolean) {
   const url = bankId ? `/api/practice-sessions?questionBankId=${encodeURIComponent(bankId)}` : '/api/practice-sessions';
   const res = await fetch(url, {
     headers: { 'x-guest-mode': '1' },
     credentials: 'include',
   });
   if (!res.ok) throw new Error('Failed to fetch practice sessions');
-  return res.json();
+  const data = await res.json();
+
+  if (!isAuthenticated && Array.isArray(data.sessions)) {
+    const localStats = getLocalSessionStatsMap();
+    data.sessions = data.sessions.map((s: any) => {
+      const ls = localStats[s.id];
+      if (!ls || ls.answeredCount === 0) return s;
+      const answeredCount = Math.max(s.answeredCount || 0, ls.answeredCount);
+      const correctCount = ls.answeredCount >= (s.answeredCount || 0) ? ls.correctCount : s.correctCount;
+      const incorrectCount = answeredCount - correctCount;
+      const isCompleted = s.totalQuestions > 0 && answeredCount >= s.totalQuestions;
+      const accuracyRate = answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 0;
+      return {
+        ...s,
+        answeredCount,
+        correctCount,
+        incorrectCount,
+        isCompleted,
+        accuracyRate,
+      };
+    });
+  }
+
+  return data;
 }
 
 async function fetchOverview() {
@@ -52,7 +75,7 @@ async function fetchOverview() {
 export default function PracticeSessionsListPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { user } = useAuthStore();
+  const { user, hydrated } = useAuthStore();
   const [filterTab, setFilterTab] = useState<'ALL' | 'COMPLETED' | 'IN_PROGRESS'>('ALL');
   const [isCreatingNew, setIsCreatingNew] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -95,8 +118,9 @@ export default function PracticeSessionsListPage() {
   const currentBankId = overview?.activeQuestionBankId || user?.activeQuestionBankId;
 
   const { data, isLoading } = useQuery({
-    queryKey: ['practiceSessionsList', currentBankId],
-    queryFn: () => fetchPracticeSessions(currentBankId),
+    queryKey: ['practiceSessionsList', currentBankId, user?.id || 'guest'],
+    queryFn: () => fetchPracticeSessions(currentBankId, !!user),
+    enabled: hydrated,
   });
 
   const sessions: any[] = data?.sessions || [];

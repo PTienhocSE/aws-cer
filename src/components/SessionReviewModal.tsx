@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import HighlightableText from '@/components/HighlightableText';
 import MarkdownExplanation from '@/components/MarkdownExplanation';
+import { getLocalAnswersMapForSession } from '@/lib/practice-sync';
 
 interface SessionReviewModalProps {
   isOpen: boolean;
@@ -117,18 +118,25 @@ export default function SessionReviewModal({
 
     if (session.type === 'practice') {
       const qs = practiceData?.questions || [];
+      const localMap = getLocalAnswersMapForSession(session.id);
       let correct = 0;
       let incorrect = 0;
       let unanswered = 0;
 
       const items = qs.map((q: any, idx: number) => {
-        const userSelected: string[] = q.userSelectedOptionIds || [];
+        const localAns = localMap[q.id];
+        const isAnswered = !!q.isAnswered || !!localAns;
+        const userSelected: string[] =
+          q.userSelectedOptionIds?.length > 0
+            ? q.userSelectedOptionIds
+            : localAns?.selectedOptionIds || [];
         const correctIds: string[] =
-          q.correctOptionIds ||
-          q.options?.filter((o: any) => o.isCorrect).map((o: any) => o.id) ||
-          [];
+          q.correctOptionIds?.length > 0
+            ? q.correctOptionIds
+            : localAns?.correctOptionIds?.length > 0
+            ? localAns.correctOptionIds
+            : q.options?.filter((o: any) => o.isCorrect).map((o: any) => o.id) || [];
 
-        const isAnswered = !!q.isAnswered;
         const isCorrect =
           isAnswered &&
           userSelected.length === correctIds.length &&
